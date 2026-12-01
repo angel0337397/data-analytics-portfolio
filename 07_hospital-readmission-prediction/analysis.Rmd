@@ -1,0 +1,676 @@
+---
+title: 'Hospital 30-Day Readmission Analysis'
+author: "Zixuan Li, Chrissy Wang"
+output:
+  pdf_document: default
+  word_document: default
+fontsize: 11pt
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(ISLR2)
+library(glmnet)
+library(keras)
+library(pROC)
+library(dplyr)
+library(xgboost)
+```
+
+### 1. Load Data
+```{r}
+hospital <- read.csv("https://zhang-datasets.s3.us-east-2.amazonaws.com/diabetic_data.csv")
+
+# Create binary outcome: 1 = readmitted within 30 days
+hospital$readmit_30 <- ifelse(hospital$readmitted == "<30", 1, 0)
+```
+
+### 2. Data Cleaning
+```{r}
+# Remove hospice/expired patients (cannot be readmitted)
+# Exclude hospice and expired discharge dispositions (dataset mapping).
+hospice_ids <- c(11, 13, 14, 19, 20, 21)
+hospital <- hospital[!(hospital$discharge_disposition_id %in% hospice_ids), ]
+
+# Drop ID columns, high-missing columns, and original readmitted column
+hospital <- hospital[, !(names(hospital) %in%
+                           c("encounter_id", "patient_nbr", "weight",
+                             "payer_code", "medical_specialty", "readmitted"))]
+
+# Remove rows with missing race or gender
+hospital <- hospital[!is.na(hospital$race) & !is.na(hospital$gender), ]
+hospital <- hospital[hospital$gender != "Unknown/Invalid", ]
+
+# Recode age group to numeric midpoint
+age_map <- c("[0-10)"=5,  "[10-20)"=15, "[20-30)"=25, "[30-40)"=35,
+             "[40-50)"=45, "[50-60)"=55, "[60-70)"=65, "[70-80)"=75,
+             "[80-90)"=85, "[90-100)"=95)
+hospital$age_num <- age_map[hospital$age]
+
+# Count number of diabetes medications changed
+med_cols <- c("metformin","repaglinide","nateglinide","chlorpropamide",
+              "glimepiride","glipizide","glyburide","pioglitazone",
+              "rosiglitazone","insulin","glyburide.metformin")
+med_cols <- intersect(med_cols, names(hospital))
+hospital$n_meds_changed <- rowSums(
+  sapply(hospital[, med_cols], function(x) x %in% c("Up","Down")),
+  na.rm = TRUE
+)
+
+# Simplify HbA1c result
+hospital$A1C_result <- ifelse(hospital$A1Cresult == "None", "Not_Tested",
+                       ifelse(hospital$A1Cresult == "Norm", "Normal", "Abnormal"))
+
+# Convert character columns to factors
+char_cols <- sapply(hospital, is.character)
+hospital[char_cols] <- lapply(hospital[char_cols], as.factor)
+```
+
+### 3. Prepare Feature Matrix & Train/Test Split
+```{r}
+keep_cols <- c("readmit_30", "age_num", "time_in_hospital",
+               "num_lab_procedures", "num_procedures", "num_medications",
+               "number_outpatient", "number_emergency", "number_inpatient",
+               "n_meds_changed", "A1C_result", "race", "gender",
+               "admission_type_id", "discharge_disposition_id",
+               "change", "diabetesMed")
+keep_cols <- intersect(keep_cols, names(hospital))
+model_df  <- na.omit(hospital[, keep_cols])
+
+x <- model.matrix(readmit_30 ~ ., data = model_df)[, -1]
+y <- model_df$readmit_30
+
+# Train / test split (70/30)
+set.seed(1)
+train_id <- sample(1:nrow(model_df), nrow(model_df) * 0.7)
+test_id  <- -train_id
+
+# Class imbalance check
+print(table(y[train_id]))
+print(prop.table(table(y[train_id])))
+# ~88% not readmitted vs ~12% readmitted
+# AUC and sensitivity are more appropriate metrics than accuracy
+```
+```{r}
+#define the model evaluation function
+eval_model <- function(pred_prob, true_labels, model_name, thresh = 0.5) {
+  auc_val    <- auc(roc(true_labels ~ pred_prob))
+  pred_class <- as.integer(pred_prob >= thresh)
+  TP <- sum(pred_class == 1 & true_labels == 1)
+  TN <- sum(pred_class == 0 & true_labels == 0)
+  FP <- sum(pred_class == 1 & true_labels == 0)
+  FN <- sum(pred_class == 0 & true_labels == 1)
+  accuracy    <- (TP + TN) / (TP + TN + FP + FN)
+  sensitivity <- TP / (TP + FN)
+  specificity <- TN / (TN + FP)
+  precision   <- ifelse((TP + FP) == 0, NA, TP / (TP + FP))
+  F1          <- ifelse(is.na(precision), NA,
+                        2 * precision * sensitivity / (precision + sensitivity))
+  data.frame(
+    Model       = model_name,
+    AUC         = round(auc_val,     3),
+    Accuracy    = round(accuracy,    3),
+    Sensitivity = round(sensitivity, 3),
+    Specificity = round(specificity, 3),
+    Precision   = round(precision,   3),
+    F1_Score    = round(F1,          3),
+    TP = TP, TN = TN, FP = FP, FN = FN
+  )
+}
+```
+
+### 4. Patient Profiling — Autoencoder
+```{r}
+# =============================================================================
+# Goal: understand the structure of the patient population by identifying
+# clinically unusual profiles — not to predict readmission directly.
+# Patients with high reconstruction error deviate from the typical
+# non-readmitted diabetic patient profile.
+# =============================================================================
+
+# Scale features
+x_scaled <- scale(x)
+
+# Train autoencoder only on non-readmitted patients from training set
+x_train_normal <- x_scaled[train_id, ][y[train_id] == 0, ]
+
+# Build autoencoder: compress to 4 dimensions then reconstruct
+input_layer <- layer_input(shape = c(ncol(x_scaled)))
+
+encoder <- input_layer %>%
+  layer_dense(units = 16, activation = 'relu') %>%
+  layer_dense(units = 4,  activation = 'relu')
+
+decoder <- encoder %>%
+  layer_dense(units = 16, activation = 'relu') %>%
+  layer_dense(units = ncol(x_scaled))
+
+ae <- keras_model(input_layer, decoder)
+ae %>% compile(loss = 'mse', optimizer = optimizer_adam())
+
+ae %>% fit(
+  x_train_normal, x_train_normal,
+  batch_size       = 64,
+  epochs           = 100,
+  validation_split = 0.2,
+  verbose          = 0
+)
+
+# Reconstruction error on test set
+predicted_ae <- predict(ae, x_scaled[test_id, ])
+re_error     <- rowMeans((predicted_ae - x_scaled[test_id, ])^2)
+
+# Histogram of reconstruction error
+hist(re_error,
+     main = "Histogram of Reconstruction Error (Test Set)",
+     xlab = "Reconstruction Error", col = "lightblue")
+
+# Flag top 0.1% as structurally unusual patients
+threshold    <- quantile(re_error, 0.999)
+anomaly_flag <- ifelse(re_error > threshold, 1, 0)
+
+cat("Total patients flagged as unusual:", sum(anomaly_flag), "\n")
+cat("Total test patients:", length(anomaly_flag), "\n")
+
+# Plot reconstruction error — red = unusual
+color <- ifelse(re_error > threshold, 'red', 'gray')
+plot(re_error, pch = 19, col = color,
+     main = "Reconstruction Error by Patient (Red = Unusual Profile)",
+     xlab = "Patient Index", ylab = "Reconstruction Error",
+     ylim = c(0, quantile(re_error, 0.9999)))
+
+# Do unusual patients have higher readmission rates?
+profile_table <- table(Unusual = anomaly_flag, Readmitted_30 = y[test_id])
+print(profile_table)
+
+normal_rate  <- mean(y[test_id][anomaly_flag == 0])
+unusual_rate <- mean(y[test_id][anomaly_flag == 1])
+cat("\nReadmission rate - Typical patients:  ", round(normal_rate * 100, 1), "%\n")
+cat("Readmission rate - Unusual patients:  ", round(unusual_rate * 100, 1), "%\n")
+cat("Relative increase:                    ", round((unusual_rate/normal_rate - 1) * 100, 1), "%\n")
+
+# Barplot comparing readmission rates
+barplot(c(normal_rate, unusual_rate) * 100,
+        names.arg = c("Typical Patients", "Unusual Patients"),
+        col  = c("#5b8db8", "#d9534f"),
+        main = "Readmission Rate: Typical vs Unusual Patient Profiles",
+        ylab = "30-Day Readmission Rate (%)",
+        ylim = c(0, 35))
+
+# Note: the autoencoder is not a readmission predictor.
+# Unusual profiles and readmission share common underlying drivers
+# (unstable medications) — not a causal link.
+
+
+# What makes flagged patients unusual?
+
+# Get the actual patient data for unusual vs typical patients
+unusual_patients <- model_df[test_id, ][anomaly_flag == 1, ]
+typical_patients <- model_df[test_id, ][anomaly_flag == 0, ]
+
+# Compare means of numeric variables
+numeric_vars <- c("age_num", "time_in_hospital", "num_lab_procedures",
+                  "num_procedures", "num_medications", "number_outpatient",
+                  "number_emergency", "number_inpatient", "n_meds_changed")
+
+comparison <- data.frame(
+  Variable = numeric_vars,
+  Typical_Mean  = colMeans(typical_patients[, numeric_vars]),
+  Unusual_Mean  = colMeans(unusual_patients[, numeric_vars])
+)
+comparison$Difference <- comparison$Unusual_Mean - comparison$Typical_Mean
+comparison$Pct_Higher <- round((comparison$Unusual_Mean / comparison$Typical_Mean - 1) * 100, 1)
+
+print(comparison)
+
+# Barplot of the differences
+barplot(comparison$Pct_Higher,
+        names.arg = numeric_vars,
+        main = "% Difference: Unusual vs Typical Patients",
+        ylab = "% Higher than Typical",
+        col  = "#d9534f",
+        las  = 2)
+abline(h = 0, lty = 2)
+```
+
+### 5. T1: Inference — Logistic Regression + Odds Ratios
+```{r}
+model_infer <- glm(readmit_30 ~ age_num + time_in_hospital +
+                     num_lab_procedures + num_medications +
+                     number_outpatient + number_emergency + number_inpatient +
+                     n_meds_changed + A1C_result + race + gender +
+                     change + diabetesMed,
+                   data = hospital, family = 'binomial')
+summary(model_infer)
+
+# Odds ratios
+round(exp(model_infer$coefficients), 3)
+
+# Confidence intervals for odds ratios
+round(exp(confint(model_infer)), 3)
+
+# number_inpatient = 1.318 — strongest predictor, 31.8% higher odds per prior visit
+# raceAfricanAmerican = 1.253 — 25.3% higher odds, suggesting care disparities
+# diabetesMedYes = 1.173 — 17.3% higher odds, reflecting more severe diabetes
+# n_meds_changed = 1.164 — 16.4% higher odds per medication change
+# A1C_resultNot_Tested = 1.147 — 14.7% higher odds vs abnormal result
+# number_emergency = 1.039 — 3.9% higher odds per prior ER visit
+# time_in_hospital = 1.024 — 2.4% higher odds per extra hospital day
+
+# ROC + AUC (inferential model on full dataset)
+pred_infer <- predict(model_infer, type = "response")
+plot(roc(hospital$readmit_30 ~ pred_infer),
+     main = "ROC - Inferential Logistic Regression")
+auc(roc(hospital$readmit_30 ~ pred_infer))
+
+# Readmission rate by HbA1c status
+A1C_rates <- tapply(hospital$readmit_30, hospital$A1C_result, mean)
+barplot(A1C_rates * 100,
+        main = "Readmission Rate by HbA1c Status",
+        ylab = "Readmission Rate (%)", col = "#5b8db8")
+
+# Readmission rate by prior inpatient visits
+inpat_rates <- tapply(hospital$readmit_30, pmin(hospital$number_inpatient, 5), mean)
+barplot(inpat_rates * 100,
+        main = "Readmission Rate by Prior Inpatient Visits",
+        ylab = "Readmission Rate (%)",
+        xlab = "Prior Inpatient Visits (capped at 5)", col = "#d9534f")
+
+# Readmission rate by medication change status
+med_cols <- c("metformin","glipizide","glyburide",
+              "pioglitazone","rosiglitazone","insulin")
+med_cols <- intersect(med_cols, names(hospital))
+
+med_summary <- data.frame(
+  Medication = med_cols,
+  Rate_Changed = sapply(med_cols, function(m) {
+    mean(hospital$readmit_30[hospital[,m] %in% c("Up","Down")])
+  }),
+  Rate_Unchanged = sapply(med_cols, function(m) {
+    mean(hospital$readmit_30[hospital[,m] %in% c("No","Steady")])
+  })
+)
+print(med_summary)
+
+barplot(t(as.matrix(med_summary[, -1])) * 100,
+        beside    = TRUE,
+        names.arg = med_cols,
+        legend    = c("Changed", "Unchanged"),
+        col       = c("#d9534f", "#5b8db8"),
+        main      = "Readmission Rate: Changed vs Unchanged Medications",
+        ylab      = "Readmission Rate (%)",
+        las       = 2)
+```
+
+### 6. T2: Prediction — Model Building
+
+#### Model 1: Logistic Regression
+```{r}
+mod_glm  <- glm(readmit_30 ~ ., data = model_df[train_id, ], family = 'binomial')
+pred_glm <- predict(mod_glm, model_df[test_id, ], type = 'response')
+auc_glm  <- auc(roc(y[test_id] ~ pred_glm))
+print(auc_glm)
+
+plot(roc(y[test_id] ~ pred_glm),
+     main = "ROC Curve - Logistic Regression (Test Set)",
+     col  = "#5b8db8", lwd = 2)
+legend("bottomright",
+       legend = paste0("AUC = ", round(auc_glm, 3)),
+       col = "#5b8db8", lwd = 2)
+
+round(exp(mod_glm$coefficients), 3)
+```
+
+#### Model 2: Ridge Regression
+```{r}
+cv_out_ridge   <- cv.glmnet(x[train_id, ], y[train_id], alpha = 0, family = 'binomial')
+lam_best_ridge <- cv_out_ridge$lambda.min
+plot(cv_out_ridge, main = "Ridge: CV")
+
+mod_ridge  <- glmnet(x[train_id, ], y[train_id], alpha = 0, family = 'binomial')
+pred_ridge <- predict(mod_ridge, newx = x[test_id, ],
+                      s = lam_best_ridge, type = 'response')
+auc_ridge  <- auc(roc(y[test_id] ~ as.vector(pred_ridge)))
+print(auc_ridge)
+
+plot(roc(y[test_id] ~ as.vector(pred_ridge)),
+     main = "ROC Curve - Ridge Regression (Test Set)",
+     col  = "#d9534f", lwd = 2)
+legend("bottomright",
+       legend = paste0("AUC = ", round(auc_ridge, 3)),
+       col = "#d9534f", lwd = 2)
+```
+
+#### Model 3: XGBoost (Original + Tuned) + Threshold Analysis
+```{r}
+dtrain <- xgb.DMatrix(data = x[train_id, ], label = y[train_id])
+dtest  <- xgb.DMatrix(data = x[test_id, ],  label = y[test_id])
+
+# Original XGBoost
+set.seed(1)
+mod_xgb <- xgb.train(data          = dtrain,
+                     nrounds        = 100,
+                     max_depth      = 6,
+                     learning_rate  = 0.1,
+                     objective      = "binary:logistic",
+                     watchlist      = list(test = dtest))
+
+pred_xgb <- predict(mod_xgb, dtest)
+auc_xgb  <- auc(roc(y[test_id] ~ pred_xgb))
+cat("XGBoost (original) AUC:", round(auc_xgb, 3), "\n")
+
+# Feature importance
+importance_matrix <- xgb.importance(model = mod_xgb)
+xgb.plot.importance(importance_matrix[1:15, ],
+                    main = "XGBoost: Top 15 Important Features")
+```
+
+```{r}
+# =============================================================================
+# MODEL 3b: XGBOOST + SMOTE (class imbalance experiment)
+# =============================================================================
+library(smotefamily)
+
+# Prepare training data as dataframe
+train_df <- as.data.frame(x[train_id, ])
+train_df$readmit_30 <- y[train_id]
+
+# Apply SMOTE to balance classes
+smote_result <- SMOTE(
+  X      = train_df[, -ncol(train_df)],
+  target = train_df$readmit_30,
+  K      = 5,
+  dup_size = 5
+)
+
+smote_data <- smote_result$data
+x_smote    <- as.matrix(smote_data[, -ncol(smote_data)])
+y_smote    <- as.numeric(smote_data$class)
+
+# Check new class balance
+print(table(y_smote))
+print(prop.table(table(y_smote)))
+
+# Retrain XGBoost on SMOTE-balanced data
+dtrain_smote <- xgb.DMatrix(data = x_smote, label = y_smote)
+
+set.seed(1)
+mod_xgb_smote <- xgb.train(
+  data          = dtrain_smote,
+  nrounds       = 100,
+  max_depth     = 6,
+  learning_rate = 0.1,
+  objective     = "binary:logistic",
+  watchlist     = list(test = dtest)
+)
+
+pred_xgb_smote <- predict(mod_xgb_smote, dtest)
+auc_xgb_smote  <- auc(roc(y[test_id] ~ pred_xgb_smote))
+
+# Compare
+print(paste("XGBoost (original) AUC:", round(auc_xgb, 3)))
+print(paste("XGBoost + SMOTE    AUC:", round(auc_xgb_smote, 3)))
+
+# ROC comparison
+plot(roc(y[test_id] ~ pred_xgb),
+     col = "blue", lwd = 2,
+     main = "XGBoost: Original vs SMOTE")
+plot(roc(y[test_id] ~ pred_xgb_smote),
+     col = "red", lwd = 2, add = TRUE)
+legend("bottomright",
+       legend = c(paste0("Original AUC=", round(auc_xgb, 3)),
+                  paste0("SMOTE    AUC=", round(auc_xgb_smote, 3))),
+       col = c("blue", "red"), lwd = 2)
+```
+
+```{r}
+# Tuned XGBoost (max_depth=4, nrounds=200, lower learning rate + subsampling)
+set.seed(1)
+mod_xgb_tuned <- xgb.train(
+  data             = dtrain,
+  nrounds          = 200,
+  max_depth        = 4,
+  learning_rate    = 0.05,
+  subsample        = 0.8,
+  colsample_bytree = 0.8,
+  objective        = "binary:logistic",
+  watchlist        = list(test = dtest)
+)
+
+pred_xgb_tuned <- predict(mod_xgb_tuned, dtest)
+auc_xgb_tuned  <- auc(roc(y[test_id] ~ pred_xgb_tuned))
+cat("XGBoost (tuned)    AUC:", round(auc_xgb_tuned, 3), "\n")
+
+# ROC: original vs tuned
+plot(roc(y[test_id] ~ pred_xgb),
+     col = "blue", lwd = 2,
+     main = "XGBoost: Original vs Tuned")
+plot(roc(y[test_id] ~ pred_xgb_tuned),
+     col = "red", lwd = 2, add = TRUE)
+legend("bottomright",
+       legend = c(paste0("Original AUC=", round(auc_xgb, 3)),
+                  paste0("Tuned    AUC=", round(auc_xgb_tuned, 3))),
+       col = c("blue", "red"), lwd = 2)
+
+# -----------------------------------------------------------------------------
+# THRESHOLD ANALYSIS ON TUNED XGBOOST (best model)
+# -----------------------------------------------------------------------------
+
+# Default threshold = 0.5
+eval_model(pred_xgb_tuned, y[test_id], "XGBoost Tuned (thresh=0.50)", thresh = 0.50)
+
+# F1-optimal threshold
+thresholds <- seq(0.05, 0.50, by = 0.01)
+f1_scores <- sapply(thresholds, function(t) {
+  pred_class <- as.integer(as.vector(pred_xgb_tuned) >= t)
+  TP <- sum(pred_class == 1 & y[test_id] == 1)
+  FP <- sum(pred_class == 1 & y[test_id] == 0)
+  FN <- sum(pred_class == 0 & y[test_id] == 1)
+  precision <- ifelse((TP+FP)==0, 0, TP/(TP+FP))
+  recall    <- ifelse((TP+FN)==0, 0, TP/(TP+FN))
+  ifelse((precision+recall)==0, 0, 2*precision*recall/(precision+recall))
+})
+
+plot(thresholds, f1_scores, type='l', lwd=2, col="#d9534f",
+     main="F1 Score vs Threshold (XGBoost Tuned)",
+     xlab="Threshold", ylab="F1 Score")
+abline(v=thresholds[which.max(f1_scores)], lty=2, col="gray")
+cat("F1-optimal threshold:", thresholds[which.max(f1_scores)], "\n")
+cat("Best F1 score:       ", round(max(f1_scores), 3), "\n")
+
+# Evaluate at F1-optimal threshold (0.14)
+eval_model(pred_xgb_tuned, y[test_id], "XGBoost Tuned (thresh=0.14)", thresh = 0.14)
+
+# Youden's J optimal threshold
+roc_tuned   <- roc(y[test_id] ~ pred_xgb_tuned)
+best_thresh <- coords(roc_tuned, "best", best.method = "youden")
+print(best_thresh)
+eval_model(pred_xgb_tuned, y[test_id], "XGBoost Tuned (Youden optimal)",
+           thresh = best_thresh$threshold)
+```
+
+#### Model 4: Shallow DNN (1 hidden layer)
+```{r}
+mod_nn1 <- keras_model_sequential() %>%
+  layer_dense(units = 10, activation = 'relu',
+              input_shape = ncol(x)) %>%
+  layer_dropout(rate = 0.4) %>%
+  layer_dense(units = 1, activation = 'sigmoid')
+
+summary(mod_nn1)
+
+mod_nn1 %>% compile(
+  loss      = 'binary_crossentropy',
+  optimizer = optimizer_adam(),
+  metrics   = c('accuracy')
+)
+
+mod_nn1 %>% fit(
+  x[train_id, ], y[train_id],
+  batch_size       = 32,
+  epochs           = 100,
+  validation_split = 0.2
+)
+
+pred_nn1 <- predict(mod_nn1, x[test_id, ])
+auc_nn1  <- auc(roc(y[test_id] ~ as.vector(pred_nn1)))
+print(auc_nn1)
+```
+
+#### Model 5: Deep DNN (3 hidden layers)
+```{r}
+mod_nn2 <- keras_model_sequential() %>%
+  layer_dense(units = 256, activation = 'relu',
+              input_shape = ncol(x)) %>%
+  layer_dropout(rate = 0.4) %>%
+  layer_dense(units = 128, activation = 'relu') %>%
+  layer_dropout(rate = 0.3) %>%
+  layer_dense(units = 64,  activation = 'relu') %>%
+  layer_dropout(rate = 0.2) %>%
+  layer_dense(units = 1,   activation = 'sigmoid')
+
+summary(mod_nn2)
+
+mod_nn2 %>% compile(
+  loss      = 'binary_crossentropy',
+  optimizer = optimizer_adam(),
+  metrics   = c('accuracy')
+)
+
+output_nn2 <- mod_nn2 %>% fit(
+  x[train_id, ], y[train_id],
+  batch_size       = 256,
+  epochs           = 20,
+  validation_split = 0.2
+)
+
+plot(output_nn2)
+
+pred_nn2 <- predict(mod_nn2, x[test_id, ])
+auc_nn2  <- auc(roc(y[test_id] ~ as.vector(pred_nn2)))
+print(auc_nn2)
+```
+
+#### Model 6: Deep DNN (4 hidden layers)
+```{r}
+mod_nn3 <- keras_model_sequential() %>%
+  layer_dense(units = 256, activation = 'relu', input_shape = ncol(x)) %>%
+  layer_dropout(rate = 0.4) %>%
+  layer_dense(units = 128, activation = 'relu') %>%
+  layer_dropout(rate = 0.3) %>%
+  layer_dense(units = 64,  activation = 'relu') %>%
+  layer_dropout(rate = 0.2) %>%
+  layer_dense(units = 32,  activation = 'relu') %>%
+  layer_dropout(rate = 0.2) %>%
+  layer_dense(units = 1,   activation = 'sigmoid')
+
+summary(mod_nn3)
+
+mod_nn3 %>% compile(
+  loss      = 'binary_crossentropy',
+  optimizer = optimizer_adam(),
+  metrics   = c('accuracy')
+)
+
+output_nn3 <- mod_nn3 %>% fit(
+  x[train_id, ], y[train_id],
+  batch_size       = 256,
+  epochs           = 20,
+  validation_split = 0.2
+)
+
+plot(output_nn3)
+
+pred_nn3 <- predict(mod_nn3, x[test_id, ])
+auc_nn3  <- auc(roc(y[test_id] ~ as.vector(pred_nn3)))
+print(auc_nn3)
+```
+
+### 7. Final Model Comparison
+```{r}
+
+# -----------------------------------------------------------------------------
+# ALL MODELS EVALUATION TABLE (threshold = 0.5)
+# -----------------------------------------------------------------------------
+results_final <- rbind(
+  eval_model(pred_glm,                  y[test_id], "Logistic Regression"),
+  eval_model(as.vector(pred_ridge),     y[test_id], "Ridge Regression"),
+  eval_model(as.vector(pred_xgb),       y[test_id], "XGBoost (original)"),
+  eval_model(as.vector(pred_xgb_tuned), y[test_id], "XGBoost (tuned)"),
+  eval_model(as.vector(pred_nn1),       y[test_id], "Shallow DNN (1L)"),
+  eval_model(as.vector(pred_nn2),       y[test_id], "Deep DNN (3L)"),
+  eval_model(as.vector(pred_nn3),       y[test_id], "Deep DNN (4L)")
+)
+
+cat("\n=== Final Model Comparison (threshold = 0.5) ===\n")
+print(results_final[order(-results_final$AUC), ])
+
+# -----------------------------------------------------------------------------
+# ROC CURVES — ALL MODELS
+# -----------------------------------------------------------------------------
+par(mar = c(5, 5, 4, 2))
+
+roc_glm       <- roc(y[test_id] ~ pred_glm)
+roc_ridge     <- roc(y[test_id] ~ as.vector(pred_ridge))
+roc_xgb       <- roc(y[test_id] ~ as.vector(pred_xgb))
+roc_xgb_tuned <- roc(y[test_id] ~ as.vector(pred_xgb_tuned))
+roc_nn1       <- roc(y[test_id] ~ as.vector(pred_nn1))
+roc_nn2       <- roc(y[test_id] ~ as.vector(pred_nn2))
+roc_nn3       <- roc(y[test_id] ~ as.vector(pred_nn3))
+
+plot(roc_glm,
+     col  = "black", lwd = 2, lty = 1,
+     main = "ROC Curves: All Models",
+     legacy.axes = TRUE)
+plot(roc_ridge,     col = "red",      lwd = 2, lty = 2, add = TRUE)
+plot(roc_xgb,       col = "blue",     lwd = 2, lty = 3, add = TRUE)
+plot(roc_xgb_tuned, col = "darkblue", lwd = 3, lty = 1, add = TRUE)
+plot(roc_nn1,       col = "green",    lwd = 2, lty = 4, add = TRUE)
+plot(roc_nn2,       col = "purple",   lwd = 2, lty = 5, add = TRUE)
+plot(roc_nn3,       col = "orange",   lwd = 2, lty = 6, add = TRUE)
+
+legend("bottomright",
+       legend = c(
+         paste0("Logistic        AUC=", round(auc(roc_glm),       3)),
+         paste0("Ridge           AUC=", round(auc(roc_ridge),     3)),
+         paste0("XGB (original)  AUC=", round(auc(roc_xgb),       3)),
+         paste0("XGB (tuned)     AUC=", round(auc(roc_xgb_tuned), 3)),
+         paste0("DNN-1L          AUC=", round(auc(roc_nn1),       3)),
+         paste0("DNN-3L          AUC=", round(auc(roc_nn2),       3)),
+         paste0("DNN-4L          AUC=", round(auc(roc_nn3),       3))
+       ),
+       col = c("black","red","blue","darkblue","green","purple","orange"),
+       lwd = c(2,2,2,3,2,2,2),
+       lty = c(1,2,3,1,4,5,6),
+       cex = 0.75,
+       bg  = "white")
+
+# -----------------------------------------------------------------------------
+# AUC BARPLOT
+# -----------------------------------------------------------------------------
+auc_values  <- c(auc_glm, auc_ridge, auc_xgb, auc_xgb_tuned,
+                 auc_nn1, auc_nn2, auc_nn3)
+model_names <- c("Logistic", "Ridge", "XGB", "XGB\nTuned",
+                 "DNN-1L", "DNN-3L", "DNN-4L")
+bar_colors  <- c("#5b8db8","#74c476","#d9534f","#8B0000",
+                 "#9467bd","#ff7f0e","#e377c2")
+
+barplot(auc_values,
+        names.arg = model_names,
+        col       = bar_colors,
+        main      = "Model Comparison by AUC (Test Set)",
+        ylab      = "AUC",
+        ylim      = c(0.60, 0.70),
+        las       = 1)
+text(x      = seq(0.7, by = 1.2, length.out = 7),
+     y      = auc_values + 0.001,
+     labels = round(auc_values, 3),
+     cex    = 0.85, font = 2)
+
+# -----------------------------------------------------------------------------
+# FINAL MODEL SELECTION
+# -----------------------------------------------------------------------------
+print("=== FINAL MODEL SELECTED: XGBoost (tuned), threshold = 0.14 (F1-optimal) ===")
+print(eval_model(as.vector(pred_xgb_tuned), y[test_id],
+                 "XGBoost Tuned — FINAL (thresh=0.14)", thresh = 0.14))
+```
