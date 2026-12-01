@@ -8,6 +8,11 @@ Identify factors associated with 30-day readmission among diabetic inpatient enc
 ## Data and methods
 Diabetes 130-US Hospitals (1999–2008): 101,766 encounters; approximately 99,340 retained after preprocessing. The R Markdown analysis covers missing-data exclusions, medication-change and HbA1c features, logistic regression, autoencoder profiling, ridge regression, XGBoost, neural networks, SMOTE and threshold analysis.
 
+## Mathematical approach
+- Fit ridge-penalized logistic regression using `glmnet` (binomial family, alpha = 0); choose the regularization parameter through cross-validation. The library optimizes a logistic loss with an L2 penalty on slope coefficients.
+- Train a Keras autoencoder with a 16-unit hidden layer and four-dimensional bottleneck using mean squared reconstruction loss and Adam. Reconstruction error provides an exploratory anomaly score; gradients are computed by the library.
+- Examine sensitivity and specificity as functions of the classification threshold rather than treating 0.5 as a universal operating point.
+
 ## Reported results
 
 | Model | Test ROC AUC |
