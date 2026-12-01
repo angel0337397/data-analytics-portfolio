@@ -12,10 +12,10 @@ I am a BBA student at Emory University concentrating in Finance and Information 
 ### Oncology accelerated approval — DahShu IDSWG (Aug 2026–present)
 Research collaborator studying clinical evidence and trial design associated with FDA accelerated approval of oncology therapies. My work includes structured dataset construction, evidence validation, descriptive analysis, and nested multivariable logistic regression. Ongoing work explores post-approval outcomes using Cox proportional hazards models.
 
-### Stroke outcomes and physiological rhythms — Emory Center for Data Science (Sep 2026–present)
+### [Stroke outcomes and physiological rhythms — Emory Center for Data Science (Sep 2026–present)](./06_stroke-physiological-rhythm-analysis/)
 Research assistant developing and benchmarking signal-processing and periodic-regression pipelines on controlled synthetic heart-rate, activity, and sleep time series before wearable data collection. Methods include FFT, continuous and discrete wavelet transforms, and multi-component cosinor regression for estimating physiological rhythm parameters.
 
-Research summaries only; unpublished research data, results, and code are not included here.
+The stroke project includes three synthetic-data demonstration notebooks, including a logistic regression benchmark comparing cosinor, Fourier, wavelet and combined features on simulated outcomes. No real patient data or unpublished clinical results are included. The oncology project is a research summary only.
 
 ## Additional selected projects
 
