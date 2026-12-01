@@ -23,7 +23,9 @@ The stroke project includes three synthetic-data demonstration notebooks, includ
 Two-person course project analyzing 101,766 diabetic inpatient encounters across 130 US hospitals. Engineered clinical features and benchmarked seven predictive models; tuned XGBoost achieved a test AUC of 0.665. Explored class imbalance through threshold adjustment and autoencoder-based anomaly detection.
 
 ### [FairLens: Consumer Complaint NLP & Prioritization (Spring 2026)](./08_fairlens-complaint-prioritization/)
-Group project comparing structured features, TF-IDF/PCA, and sentence embeddings on 10,000 consumer complaints. Used XGBoost, SHAP, and cost-sensitive threshold optimization to connect classification decisions with simulated operational value. Recognized with first place in execution and craftsmanship at Think.Code.Make.
+Group project comparing structured features, TF-IDF/PCA, and sentence embeddings on 10,000 consumer complaints. Used XGBoost, SHAP, and cost-sensitive threshold optimization to connect classification decisions with simulated operational value.
+
+**Award:** VisionX received first place in Execution and Craftsmanship at the Spring 2026 Think.Code.Make showcase.
 
 Both projects include analysis source files and methodological summaries. The FairLens notebook requires authorized access to the instructor-provided library and dataset.
 
