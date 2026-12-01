@@ -19,6 +19,11 @@ Compare complementary representations of physiological rhythms and investigate h
 - Wavelet analysis: localized time-frequency activity and multiscale detail coefficients.
 - Predictive benchmark: logistic regression, stratified cross-validation, ROC AUC, average precision and balanced accuracy.
 
+## Mathematical approach
+- Construct a custom sinusoidal design matrix with intercept, sine and cosine columns; estimate coefficients with NumPy least squares and convert them to amplitude and acrophase. Extend the matrix with additional harmonics and a trend.
+- Use library FFT routines to identify dominant frequencies; implement normalized complex Morlet-style convolution and Haar decomposition/reconstruction to examine localized and multiscale signal structure.
+- Compare reconstructed signals against known synthetic ground truth using RMSE. These experiments evaluate numerical methods rather than clinical outcomes.
+
 ## Run locally
 Create a Python environment, install dependencies with `pip install -r requirements.txt`, and open the notebooks in Jupyter or VS Code. The benchmark includes a Colab installation cell.
 
