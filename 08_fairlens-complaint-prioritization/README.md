@@ -11,6 +11,10 @@ Compare structured and narrative-based models for predicting monetary relief in 
 - SHAP interpretation, global and product-specific threshold optimization.
 - Sensitivity analysis for hypothetical per-flag review costs.
 
+## Mathematical approach
+- Compare a 30-dimensional PCA-compressed TF-IDF representation with 384-dimensional pretrained sentence embeddings. PCA provides a low-dimensional linear representation; the course library performs the decomposition rather than a custom eigensolver.
+- Evaluate feature representations using ROC AUC and explore decision thresholds under hypothetical review costs and intervention benefits. These operating points are exploratory and require independent validation.
+
 ## Reported results
 
 | Feature representation | ROC AUC |
