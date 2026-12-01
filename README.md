@@ -5,9 +5,27 @@
 [![Email](https://img.shields.io/badge/Email-D44638?style=flat&logo=gmail&logoColor=white)](mailto:Zixuan.li@emory.edu)
 [![Portfolio](https://img.shields.io/badge/Portfolio-1B3A6B?style=flat&logo=google-chrome&logoColor=white)](https://angel0337397.github.io/index1.html)
 
-A collection of data analysis, machine learning, and strategic research projects from coursework, academic research, and consulting engagements. Each project moves from raw data to structured, actionable findings.
+I am a BBA student at Emory University concentrating in Finance and Information Systems & Operations Management, with a minor in Data Science. My interests include applied statistics, machine learning, healthcare data science, and experimental research.
 
-**Tools:** Python · R · SQL · Excel · Pandas · Statsmodels · Seaborn · Scikit-learn · GitHub
+## Research experience
+
+### Oncology accelerated approval — DahShu IDSWG (Aug 2026–present)
+Research collaborator studying clinical evidence and trial design associated with FDA accelerated approval of oncology therapies. My work includes structured dataset construction, evidence validation, descriptive analysis, and nested multivariable logistic regression. Ongoing work explores post-approval outcomes using Cox proportional hazards models.
+
+### Stroke outcomes and physiological rhythms — Emory Center for Data Science (Sep 2026–present)
+Research assistant developing and benchmarking signal-processing and periodic-regression pipelines on controlled synthetic heart-rate, activity, and sleep time series before wearable data collection. Methods include FFT, continuous and discrete wavelet transforms, and multi-component cosinor regression for estimating physiological rhythm parameters.
+
+Research summaries only; unpublished research data, results, and code are not included here.
+
+## Additional selected projects
+
+### Hospital Readmission Prediction (Spring 2026)
+Two-person course project analyzing 101,766 diabetic inpatient encounters across 130 US hospitals. Engineered clinical features and benchmarked seven predictive models; tuned XGBoost achieved a test AUC of 0.665. Explored class imbalance through threshold adjustment and autoencoder-based anomaly detection.
+
+### FairLens: Consumer Complaint NLP & Prioritization (Spring 2026)
+Group project comparing structured features, TF-IDF/PCA, and sentence embeddings on 10,000 consumer complaints. Used XGBoost, SHAP, and cost-sensitive threshold optimization to connect classification decisions with simulated operational value. Recognized with first place in execution and craftsmanship at Think.Code.Make.
+
+These two project summaries describe coursework; source code is not included in this repository at present.
 
 ---
 
@@ -56,40 +74,30 @@ Collaborated with Techbridge to develop machine learning models optimizing biddi
 ---
 
 ### [05 · Causal Alignment Prompting (CAP) — LLM Synthetic Survey Augmentation](./05_CAP-llm-augmentation/)
-> *Causal Inference · Python · RCT Design · LLM Augmentation · Hypothesis Testing*
+> *Causal Inference · R · RCT Design · LLM Augmentation · Hypothesis Testing*
 
-Tested whether large language models can act as synthetic survey respondents to augment a small policy-framing RCT without distorting causal estimates. Designed and implemented **Causal Alignment Prompting (CAP)** — a preregistered validation framework — on a two-arm gain vs. loss experiment (N = 253). The augmentation failed equivalence criteria, demonstrating why structured validation protocols matter before using AI-generated data for inference.
+Tested whether large language models can act as synthetic survey respondents to augment a small policy-framing RCT without distorting causal estimates. Our team evaluated **Causal Alignment Prompting (CAP)** using a pre-specified validation framework on a two-arm gain vs. loss experiment (N = 253). The augmentation failed equivalence criteria, demonstrating why structured validation protocols matter before using AI-generated data for inference.
 
 **[→ View project: 05_CAP-llm-augmentation](./05_CAP-llm-augmentation/)**
 
-`Python` `LLM Augmentation` `RCT Design` `Causal Inference` `Hypothesis Testing` `Experimental Methods`
+`R` `Quarto` `LLM Augmentation` `RCT Design` `Causal Inference` `Hypothesis Testing` `Experimental Methods`
 
-## 🧰 Skills Demonstrated
+## Technical skills
 
-| Skill | Projects |
-|---|---|
-| OLS Multiple Regression | Tipping Behavior |
-| Hypothesis Testing (t-test) | Tipping Behavior, Real Estate |
-| Effect Size (Cohen's d) | Real Estate, Tipping Behavior |
-| Correlation Analysis | Real Estate, Hotel Sales |
-| Feature Engineering | Real Estate, Hotel Sales |
-| Machine Learning Pipeline | AI Bidding Optimization |
-| Data Cleaning & Validation | All projects |
-| Executive Communication | Tipping Behavior (deck) |
-| Data Visualization | All projects |
+- **Programming:** Python, R, SQL, Quarto, Git/GitHub
+- **Statistical methods:** OLS and logistic regression, experimental design, causal inference, bootstrap estimation, equivalence testing, survival analysis
+- **Machine learning:** scikit-learn, XGBoost, SHAP, NLP embeddings, autoencoder anomaly detection, cost-sensitive classification
+- **Time series:** FFT, wavelet transforms (PyWavelets), cosinor regression (CosinorPy)
+- **Data tools:** pandas, NumPy, Statsmodels, Excel, Tableau
 
----
-
-## 🎓 About Me
+## Education and teaching
 
 **Emory University, Goizueta Business School** — Atlanta, GA  
-B.B.A. Finance & Information Systems | Minor: Data Science | Expected May 2027  
-GPA: 3.94 / 4.0 · Dean's List (Spring 2024, Fall 2025)  
-Teaching Assistant — Quantitative Methods & Information Systems
+BBA | Finance and Information Systems & Operations Management | Minor: Data Science  
+Expected May 2027 | GPA: 3.95 / 4.00  
+Dean's List: Spring 2024, Fall 2025, Spring 2026  
+Teaching Assistant: QTM 100 (Statistical Inference) and ISOM 351 (Process & Systems Management)
 
-Currently recruiting for summer 2026 internships in strategy consulting, fintech, and data analytics.  
-Bilingual: English & Mandarin Chinese.
+**Languages:** Mandarin Chinese (native), English (fluent), Korean (intermediate)
 
----
-
-*Last updated: March 2026*
+*Last updated: December 2026*
